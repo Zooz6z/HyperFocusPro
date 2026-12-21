@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer Optical Glass Ring -->
+    <path
+        android:fillColor="#28E0F2FE"
+        android:strokeColor="#CCFFFFFF"
+        android:strokeWidth="2.4"
+        android:pathData="M54,24 A30,30 0 1,1 53.99,24 Z" />
+    <!-- Precision Focus Lightning Core -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M58,31 L40,57 L53,57 L49,77 L68,50 L55,50 Z" />
+    <!-- Specular Top Highlight -->
+    <path
+        android:fillColor="#99FFFFFF"
+        android:pathData="M58,31 L46,49 L52,49 L57,36 Z" />
+</vector>
