@@ -1,0 +1,119 @@
+name: Build and Release HyperFocus Pro APK
+
+on:
+  push:
+    branches: [ "main" ]
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle 8.13
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: 8.13
+
+      - name: Prepare CI logs
+        run: mkdir -p ci_logs
+
+      - name: Validate XML resources
+        id: xml_check
+        continue-on-error: true
+        run: |
+          python3 - << 'PY' 2>&1 | tee ci_logs/01-xml.log
+          import os, xml.etree.ElementTree as ET
+          bad = 0
+          for dp, _, fns in os.walk("app/src"):
+              for fn in fns:
+                  if fn.endswith(".xml"):
+                      p = os.path.join(dp, fn)
+                      ET.parse(p)
+                      print("XML OK:", p)
+          PY
+          exit ${PIPESTATUS[0]}
+
+      - name: Build Release APK (continue-to-end)
+        id: gradle_build
+        continue-on-error: true
+        run: |
+          gradle assembleRelease --continue --stacktrace --no-daemon 2>&1 | tee ci_logs/02-build.log
+          exit ${PIPESTATUS[0]}
+
+      - name: Package APK
+        id: package_apk
+        continue-on-error: true
+        run: |
+          APK_SRC="app/build/outputs/apk/release/app-release.apk"
+          TAG_NAME="${GITHUB_REF_NAME:-v2.0}"
+          if [ -f "$APK_SRC" ]; then
+            cp "$APK_SRC" "HyperFocusPro-${TAG_NAME}.apk"
+            ls -lh "HyperFocusPro-${TAG_NAME}.apk" | tee ci_logs/03-package.log
+          else
+            echo "ERROR: APK not found at $APK_SRC" | tee ci_logs/03-package.log
+            exit 1
+          fi
+
+      - name: Publish GitHub Release (on tag)
+        id: release_step
+        if: startsWith(github.ref, 'refs/tags/v') && steps.package_apk.outcome == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG_NAME="${GITHUB_REF_NAME}"
+          APK_FILE="HyperFocusPro-${TAG_NAME}.apk"
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" "$APK_FILE" --clobber 2>&1 | tee ci_logs/04-release.log
+          else
+            gh release create "$TAG_NAME" "$APK_FILE" --title "HyperFocus Pro ${TAG_NAME}" --notes "Automated release of HyperFocus Pro ${TAG_NAME} (Native 120Hz Liquid Glass Edge Sidebar + Helio G100-Ultra Optimizer)." 2>&1 | tee ci_logs/04-release.log
+          fi
+          exit ${PIPESTATUS[0]}
+
+      - name: Upload CI logs and APK artifact
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: hyperfocus-build-artifacts
+          path: |
+            ci_logs/
+            HyperFocusPro-*.apk
+          if-no-files-found: ignore
+
+      - name: Consolidated Error Summary
+        if: always()
+        run: |
+          echo "=== CI BUILD GUARD SUMMARY ===" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "- XML Validation: ${{ steps.xml_check.outcome }}" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "- Gradle Build: ${{ steps.gradle_build.outcome }}" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "- Package APK: ${{ steps.package_apk.outcome }}" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "- Release Publish: ${{ steps.release_step.outcome }}" | tee -a "$GITHUB_STEP_SUMMARY"
+          FAILED=0
+          for f in ci_logs/*.log; do
+            [ -f "$f" ] || continue
+            if grep -qiE "^e:|FAILURE:|ERROR:|Exception" "$f"; then
+              echo "--- Errors in $f ---" | tee -a "$GITHUB_STEP_SUMMARY"
+              grep -iE "^e:|FAILURE:|ERROR:|Exception" "$f" | head -n 40 | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          if [ "${{ steps.xml_check.outcome }}" != "success" ] || [ "${{ steps.gradle_build.outcome }}" != "success" ] || [ "${{ steps.package_apk.outcome }}" != "success" ]; then
+            FAILED=1
+          fi
+          if [ "$FAILED" = "1" ]; then
+            echo "Build failed — all collected errors are listed above." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
